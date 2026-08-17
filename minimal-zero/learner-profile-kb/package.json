@@ -1,0 +1,8 @@
+{
+  "name": "learner-profile-kb",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "description": "DSH bridge exposing the learner-profile SiYuan knowledge-base research tools."
+}
