@@ -2,8 +2,9 @@
 
 > 一个基于 DeepSeek Harness（DSH）的 Agent 预设：**第一轮极简固定提示词、零工具**；
 > 模型完成第一轮思考（首条回复落库）后**自动解锁标准模式全部工具**；
-> 与「首轮零工具」（minimal-zero）行为完全一致，**唯一差异是修复了 plan 模式**——
-> 极简 persona 阶段 plan 激活时，规则文本并入系统提示词。
+> 与「首轮零工具」（minimal-zero）行为完全一致，**差异是两处修复**：
+> ① plan 模式——极简 persona 阶段 plan 激活时，规则文本并入系统提示词；
+> ② 子代理工具门控——子代理不再被误判为根会话而屏蔽工具，从第一步起即可真实使用工具。
 > 预设目录自包含，跨 Windows / macOS / Linux 解压即用。
 
 ## 使用方法
@@ -23,7 +24,7 @@
 
 注意：第一轮模型没有任何工具（连读文件都不行），只能以纯文本回复；**实际工作从你的第二条消息开始**——第一轮是「先想/先说」轮。第一轮里即使进了 plan 模式也无法行动（`exit_plan_mode` 同样被遮住），请从第二轮起再使用 plan 模式。
 
-## 与 minimal-zero 的关系（唯一差异：plan 修复）
+## 与 minimal-zero 的关系（两处修复：plan 规则 + 子代理工具）
 
 minimal-zero 的 persona 是静态 `complete: true` 行；`SystemPrompt.assemble` 对 complete persona 会**丢弃所有其他段**，包括 `dsh-plan-mode` 注册的 `plan:policy` 规则段——所以模型永远看不到 plan 规则，plan 模式表现为失效。
 
@@ -35,6 +36,8 @@ zero-plan 的修复：**persona 改为插件动态注册**（`zero-plan.mjs`）�
 plan 状态从会话日志折叠（最后一个 `plan/mode` 事件生效），与 `dsh-plan-mode` 的 foldPlanMode 同款逻辑。状态机、`/plan` 命令、`exit_plan_mode` 工具、审批对话框均来自原 plan-mode 插件，未改动。
 
 已知精度缺口（与 plan:policy 原逻辑相比）：**轮中切换**（turn 进行中 `/plan`，选择尚未落库）时规则晚一步出现——`plan/mode` 事件在下一个被接受的 step 才落库；轮间切换立即落库，无延迟。
+
+第二处修复（**子代理工具门控**）：旧版在 `agent/created` 里判断子代理时读的是 `session.meta?.origin`——但 Session 上并不存在 `meta`（持久元数据在 `session.header` 上），于是每个委托子代理都被误判为根会话，被第一轮的空 allow 集一并屏蔽，**子代理零工具**（workflow/ralph 的子代理无法工作）。新版改读 `session.header?.origin === "subagent"` 正确识别子代理：子代理注册 persona 时传 `suppress: false`，不再抑制运行时上下文（`dsh-subagent` 的 `subagent:delegation` 声明与会话快照保持可见），且任何一轮都不门控——子代理从第一步起即可真实使用工具。
 
 ## 其他设计（与 minimal-zero 相同）
 

@@ -26,9 +26,12 @@
 // tool from that agent's view until the session's first `assistant/message`
 // commits. Adding any tool row later is gated automatically — there is no
 // tool-name list to maintain. Resumed sessions (history already answered) and
-// delegated subagents (`session.meta.origin === "subagent"`) are exempt from
-// the gate; the persona applies to every agent, exactly like the old static
-// persona row did.
+// delegated subagents (`session.header.origin === "subagent"` — Session
+// carries metadata on `header`, not `meta`) are exempt from the gate; the
+// persona applies to every agent, exactly like the old static persona row
+// did. Children get the persona WITHOUT runtime-context suppression, so
+// dsh-subagent's `subagent:delegation` statement and the context snapshot
+// stay visible to them.
 //
 // This plugin publishes no services, so it needs no isolate realm.
 
@@ -58,17 +61,19 @@ export default {
       return active && RULES !== "" ? MINIMAL + "\n\n" + RULES : MINIMAL;
     };
 
-    // Register the complete persona in the agent's own layer and suppress the
-    // runtime-context snapshot for it (replaces the old static persona row's
-    // `complete: true` + `includeRuntimeContext: false`).
-    const registerPersona = (agent) => {
+    // Register the complete persona in the agent's own layer and, for root
+    // agents, suppress the runtime-context snapshot (replaces the old static
+    // persona row's `complete: true` + `includeRuntimeContext: false`).
+    // Children pass suppress:false so dsh-subagent's `subagent:delegation`
+    // statement and the context snapshot remain visible to them.
+    const registerPersona = (agent, suppress) => {
       agent.ctx.systemPrompt.section({
         name: "deployment:persona",
         order: 0,
         text: personaText,
         complete: true,
       });
-      agent.ctx.systemPrompt.suppressRuntimeContext();
+      if (suppress !== false) agent.ctx.systemPrompt.suppressRuntimeContext();
     };
 
     // session id -> disposer that lifts that agent's round-1 tool mask
@@ -77,13 +82,6 @@ export default {
     ctx.on("agent/created", ({ agent }) => {
       const session = agent.session;
       if (session === undefined) return;
-      try {
-        registerPersona(agent);
-      } catch (error) {
-        ctx.logger?.warn(
-          `zero-plan: cannot register persona for agent "${agent.id}": ${error?.message ?? String(error)}`,
-        );
-      }
       let answered = false;
       try {
         answered = session.events.some((event) => event?.type === "assistant/message");
@@ -92,11 +90,33 @@ export default {
       }
       let isChild = false;
       try {
-        isChild = session.meta?.origin === "subagent";
+        // `session.header` carries the durable metadata; `session.meta` does
+        // not exist on Session, so the old read made every child look like a
+        // root and gated it (zero tools).
+        isChild = session.header?.origin === "subagent";
       } catch {
         isChild = false;
       }
-      if (answered || isChild) return; // gate exemptions
+      if (isChild) {
+        // Delegated children: minimal persona only, no context suppression,
+        // never gated (workflow/ralph need them working from the first step).
+        try {
+          registerPersona(agent, false);
+        } catch (error) {
+          ctx.logger?.warn(
+            `zero-plan: cannot register persona for agent "${agent.id}": ${error?.message ?? String(error)}`,
+          );
+        }
+        return;
+      }
+      try {
+        registerPersona(agent);
+      } catch (error) {
+        ctx.logger?.warn(
+          `zero-plan: cannot register persona for agent "${agent.id}": ${error?.message ?? String(error)}`,
+        );
+      }
+      if (answered) return; // resumed sessions: no gate
       try {
         // Empty allow-set: masks every inherited tool (standing + global).
         gates.set(session.id, agent.ctx.tools.restrict({ allow: [] }));
