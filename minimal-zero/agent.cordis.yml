@@ -37,7 +37,7 @@
   config:
     text: You are a helpful software engineer assistant.
     complete: true
-    includeRuntimeContext: false
+    includeRuntimeContext: true
 
 # ── shell (standard rows) ───────────────────────────────────────────────────
 
@@ -68,6 +68,9 @@
 
 - id: skill-filesystem
   name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    customSkillDirs:
+      - !!js "process.getBuiltinModule('node:url').fileURLToPath(new URL('skills/', baseUrl))"
 
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
@@ -80,8 +83,9 @@
 # ── plan mode ───────────────────────────────────────────────────────────────
 
 # Plan state is per-agent by nature, so it lives in an entry-local realm. The
-# `section` below is swallowed by the complete persona; the exit_plan_mode
-# tool and the plan-state service still mount.
+# plan-mode row still registers its system-prompt `section` (which the complete
+# persona swallows), but `plan-context-guard` re-injects the same rules through
+# the runtime-context channel, so the model receives them as a user message.
 - id: planning
   name: cordis:group
   group: true
@@ -103,6 +107,9 @@
               Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
 
               When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+
+    - id: plan-context-guard
+      name: ./plan-context-guard.mjs
 
 # ── compaction ──────────────────────────────────────────────────────────────
 
@@ -215,3 +222,13 @@
 
 - id: first-round-gate
   name: ./first-round-gate.mjs
+
+# ── learner-profile knowledge-base research ─────────────────────────────────
+#
+# Read/search the authorized SiYuan knowledge-base documents through the
+# hermes-learner-profile backend. The skill `learner-profile-research` is
+# loaded from the preset's own `skills/` directory. Publishes no services, so
+# it needs no realm. Round 1 is still zero-tool because the first-round gate
+# masks every tool registered above.
+- id: learner-profile-kb
+  name: ./learner-profile-kb/index.js
